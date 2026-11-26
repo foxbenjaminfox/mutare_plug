@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `:http_status` now swaps integer status literals using the same curated alternatives as
+  atom literals. Status swaps supersede built-in integer mutations at covered arguments.
+
 ## [0.2.1] - 2026-10-03
 
 ### Changed

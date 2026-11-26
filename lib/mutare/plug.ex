@@ -15,9 +15,9 @@ defmodule Mutare.Plug do
   `all/0` returns this package's six families:
 
     * `Mutare.Plug.Halt` — `:plug_halt`, removes `Plug.Conn.halt/1`.
-    * `Mutare.Plug.Status` — `:http_status`, swaps the atom status of
+    * `Mutare.Plug.Status` — `:http_status`, swaps a literal atom or integer status of
       `Plug.Conn.put_status/2`, `send_resp/3`, `resp/3`, `send_chunked/2`, and
-      `send_file/3,4,5` for a same-family sibling.
+      `send_file/3,4,5` for a plausible alternative.
     * `Mutare.Plug.Session` — `:plug_session`, removes session mutations,
       `configure_session/2` included.
     * `Mutare.Plug.Header` — `:resp_header`, removes response-header mutations,

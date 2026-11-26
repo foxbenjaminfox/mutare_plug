@@ -46,7 +46,7 @@ The package does **not** depend on `plug`. Mutators pattern-match the module *na
 Registered in `lib/mutare/plug.ex` via `@families` / `all/0`:
 
 - `Mutare.Plug.Halt` — `:plug_halt`, removes `Plug.Conn.halt/1`.
-- `Mutare.Plug.Status` — `:http_status`, swaps an atom status of `put_status/2`, `send_resp/3`, `resp/3`, `send_chunked/2`, and `send_file/3,4,5` for a same-family sibling (curated `@status_swaps` table, per-instance configurable via `{module, swaps: %{...}}`).
+- `Mutare.Plug.Status` — `:http_status`, swaps a literal atom or integer status of `put_status/2`, `send_resp/3`, `resp/3`, `send_chunked/2`, and `send_file/3,4,5` for a plausible alternative (per-instance configurable via `{module, swaps: %{...}}`).
 - `Mutare.Plug.Session` — `:plug_session`, removes `put_session/3`, `delete_session/2`, `clear_session/1`, and `configure_session/2` (the session-fixation bypass).
 - `Mutare.Plug.Header` — `:resp_header`, removes `put_resp_header/3`, `delete_resp_header/2`, and `put_resp_content_type/2,3`.
 - `Mutare.Plug.Cookie` — `:resp_cookie`, removes `put_resp_cookie/3,4` and `delete_resp_cookie/2,3`, flips/drops explicit string `same_site:` options, and drops `max_age:` on `put_resp_cookie/4` (persistent → session cookie; a presence mutation the built-in integer family can't mint).
@@ -72,8 +72,8 @@ To add a family: implement the `Mutare.Mutator` behaviour, add the module to `@f
 
 ### Recurring AST conventions (apply to any new family)
 
-- **Clean-meta rule:** to change a *value* in place, keep the original node's Sourceror metadata (so it re-renders inline); only use fresh meta (e.g. `[format: :keyword]`) for genuinely new nodes. Carrying stale line metadata makes Sourceror expand calls across lines. See `Status.swap_status/2`.
-- **Valid-but-wrong swaps + Overlap pruning:** families swap to *valid* siblings (not crashing values). Because a single-argument rewrite touches the exact same AST node as Mutare's built-in leaf mutators — the atom families' `:mutare`/`:error` under `:http_status`, the `:string` `""`/`"mutare"` under `:resp_body` — `Mutare.Transform.Overlap` auto-prunes the redundant leaves — no declaration needed. Tests assert this (the "superseding" describe blocks). The rewrite must substitute exactly one node and keep the call form otherwise identical (bare imported calls stay bare); a requalified or multi-node change loses the covering footprint and the leaves resurface.
+- **Clean-meta rule:** to change a *value* in place, keep the original node's position metadata (`:line`/`:column`, so it re-renders inline) but rebuild metadata that describes the old value — an integer literal's `:token` is what Sourceror prints, so keeping it re-renders the old number. Only use fresh meta (e.g. `[format: :keyword]`) for genuinely new nodes. A node with no position makes Sourceror expand calls across lines. See `Status.swap_status/2`.
+- **Valid-but-wrong swaps + Overlap pruning:** families swap to *valid* siblings (not crashing values). Because a single-argument rewrite touches the exact same AST node as Mutare's built-in leaf mutators — the atom families' `:mutare`/`:error` and the `:integer` `n±1`/`0` under `:http_status`, the `:string` `""`/`"mutare"` under `:resp_body` — `Mutare.Transform.Overlap` auto-prunes the redundant leaves — no declaration needed. Tests assert this (the "superseding" describe blocks). The rewrite must substitute exactly one node and keep the call form otherwise identical (bare imported calls stay bare); a requalified or multi-node change loses the covering footprint and the leaves resurface.
 - **Consumer-side silencing:** a deliberate site in a host project is silenced with a family-scoped `# mutare:ignore[<family>]` comment (e.g. `# mutare:ignore[http_status]`) — an engine feature (`Mutare.Ignore`), not something this package implements, but the family names this package records (`:plug_halt`, `:http_status`, `:plug_session`, `:resp_header`, `:resp_cookie`, `:resp_body`) are what users put in the brackets.
 
 ## Tests
@@ -92,5 +92,5 @@ Test files mirror `lib/` under `test/mutare/plug/`. They use the `Mutare.Test` h
 This package owns only the **`Plug.Conn`** surface. Adjacent concerns are deliberately handled by other packages, and keeping the split clean matters (overlapping mutators double-fire on the same range):
 
 - **The `Phoenix.Controller` surface** (`redirect/2`'s status, and the defensive `:skip` macro routes for the `Phoenix.Router` DSL and `~H`) is the companion `mutare_phoenix`, which depends on this package. **LiveView** is `mutare_phoenix_live_view` on top of that.
-- **Integer statuses** (`put_status(conn, 200)`) are left to Mutare's built-in literal family; `:http_status` only swaps *atom* statuses.
+- **Uncovered status literals** remain eligible for built-in literal mutations. When `:http_status` emits a swap, Mutare prunes the built-in literal mutants at that argument.
 - **Crashing atom swaps** in status positions are left to the built-in `:atom`/`:convention` families and then pruned by Overlap, so this package never emits a knowingly-crashing mutant.

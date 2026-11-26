@@ -1,9 +1,6 @@
 defmodule Mutare.Plug.StatusTest do
   @moduledoc """
-  `:http_status` — swaps the *atom* status of `Plug.Conn.put_status/2`, `send_resp/3`,
-  `resp/3`, `send_chunked/2`, and `send_file/3,4,5` for a plausible same-family sibling
-  (atoms only; integers stay with `Literal`). Pipe-aware, and it supersedes the crashing
-  `AtomLiteral` `:mutare` leaf.
+  Tests status literal swaps, pipe handling, and overlap with built-in mutators.
   """
   use ExUnit.Case, async: true
 
@@ -23,7 +20,7 @@ defmodule Mutare.Plug.StatusTest do
   # The node path fed a *bare* (non-`:__block__`-wrapped) atom status — the shape a hand-built
   # `quote`/`Macro` AST carries. `Mutare.AST.parse!` (so `node_mutations/2` too) always wraps
   # atom literals in `:__block__`, so this is the only way to reach the bare-atom fallbacks in
-  # `status_atom/1` (the second clause) and `swap_status/2` (the `AST.literal/1` branch).
+  # `swap_status/2` (the `AST.literal/1` branch).
   defp bare_node_mutations(node, mutators) do
     for %Dispatch.Result{node: mutated} <-
           Dispatch.mutations(node, List.wrap(mutators)),
@@ -109,9 +106,13 @@ defmodule Mutare.Plug.StatusTest do
                [{"Plug.Conn.resp(c, :unauthorized, \"\")", "Plug.Conn.resp(c, :forbidden, \"\")"}]
     end
 
-    test "an integer status is left to Literal (no http_status mutation)" do
+    test "send_resp/3 swaps its integer status" do
       source = "defmodule C do\n  def show(c), do: Plug.Conn.send_resp(c, 404, \"\")\nend\n"
-      assert status_diffs(source) == []
+
+      assert status_diffs(source) == [
+               {"Plug.Conn.send_resp(c, 404, \"\")", "Plug.Conn.send_resp(c, 410, \"\")"},
+               {"Plug.Conn.send_resp(c, 404, \"\")", "Plug.Conn.send_resp(c, 403, \"\")"}
+             ]
     end
 
     test "a send_resp of an unexpected arity is left alone" do
@@ -214,6 +215,16 @@ defmodule Mutare.Plug.StatusTest do
                [{"Plug.Conn.put_status(c, :unauthorized)", "Plug.Conn.put_status(c, :forbidden)"}]
     end
 
+    test "an integer override applies to the integer spelling" do
+      source = "defmodule C do\n  def show(c), do: Plug.Conn.put_status(c, 200)\nend\n"
+      opts = [swaps: %{200 => [202]}]
+
+      assert configured_diffs(source, opts) ==
+               [{"Plug.Conn.put_status(c, 200)", "Plug.Conn.put_status(c, 202)"}]
+
+      assert configured_diffs(@ok, opts) == status_diffs(@ok)
+    end
+
     test "a malformed entry is dropped while well-formed entries still apply" do
       # Per-entry filtering, not all-or-nothing: `bad: :nope` (siblings not a list) is
       # ignored, while `ok: [:accepted]` still replaces the built-in siblings.
@@ -258,6 +269,18 @@ defmodule Mutare.Plug.StatusTest do
              ]
     end
 
+    test "a piped send_resp supersedes integer leaves at the status argument" do
+      source = controller("  def show(conn, body), do: conn |> send_resp(200, body)")
+      mutations = diffs(source, [:builtins, Status])
+
+      assert for({:http_status, original, mutated} <- mutations, do: {original, mutated}) == [
+               {"send_resp(200, body)", "send_resp(201, body)"},
+               {"send_resp(200, body)", "send_resp(204, body)"}
+             ]
+
+      refute Enum.any?(mutations, &match?({:integer, "200", _}, &1))
+    end
+
     test "a piped send_resp finds the status at index 1 (the piped conn is index 0)" do
       source = controller("  def show(conn), do: conn |> send_resp(:not_found, \"\")")
 
@@ -269,9 +292,9 @@ defmodule Mutare.Plug.StatusTest do
   end
 
   describe "scope — left to the literal families or skipped" do
-    test "an integer status is left to Literal (no http_status mutation)" do
-      source = "defmodule C do\n  def show(c), do: Plug.Conn.put_status(c, 404)\nend\n"
-      assert status_diffs(source) == []
+    test "an unrecognised integer status remains eligible for built-in literal mutations" do
+      source = "defmodule C do\n  def show(c), do: Plug.Conn.put_status(c, 418)\nend\n"
+      assert diffs(source, [:integer, Status]) == diffs(source, [:integer])
     end
 
     test "a variable status is not swapped" do
@@ -338,8 +361,7 @@ defmodule Mutare.Plug.StatusTest do
 
     test "a bare (non-block-wrapped) atom status swaps via the AST.literal fallback" do
       # `Plug.Conn.put_status(conn, :ok)` with `:ok` as a bare atom, not Sourceror's
-      # `{:__block__, _, [:ok]}` — exercises `status_atom/1`'s second clause and
-      # `swap_status/2`'s `AST.literal/1` branch, which parsed sources never hit.
+      # `{:__block__, _, [:ok]}` — exercises `swap_status/2`'s `AST.literal/1` branch.
       node =
         {{:., [], [{:__aliases__, [], [:Plug, :Conn]}, :put_status]}, [], [{:conn, [], nil}, :ok]}
 

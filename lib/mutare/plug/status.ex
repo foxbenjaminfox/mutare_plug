@@ -1,30 +1,30 @@
 defmodule Mutare.Plug.Status do
   @moduledoc """
-  `:http_status` — swaps the atom status of `Plug.Conn.put_status/2`, `send_resp/3`,
-  `resp/3`, `send_chunked/2`, and `send_file/3,4,5` for a plausible sibling in the same
-  status family. A surviving mutant means no test pins the exact status code.
+  `:http_status` — swaps a literal status in `Plug.Conn.put_status/2`, `send_resp/3`,
+  `resp/3`, `send_chunked/2`, and `send_file/3,4,5` for a plausible alternative.
+  A surviving mutant means the tests accept the changed status.
 
       put_status(conn, :ok)            # → :created / :no_content
+      put_status(conn, 200)            # → 201 / 204
       put_status(conn, :unauthorized)  # → :forbidden
       send_resp(conn, :not_found, "")  # → :gone / :forbidden
 
-  Integer statuses (`put_status(conn, 200)`, `send_resp(conn, 200, body)`) are left to the
-  built-in literal family. Matches each call written directly, aliased, or bare-imported
+  The swap preserves the literal's form. Mutare prunes built-in literal mutants at sites
+  where this family emits a swap. Matches each call written directly, aliased, or bare-imported
   (from `use Plug.Builder` / `use Plug.Router`, or Phoenix's `use MyAppWeb, :controller`).
 
   ## Configurable
 
   The swap table is configurable per instance. Use `{module, opts}` with a `:swaps`
   map: a status you list **replaces** its built-in siblings, an empty list **disables** it,
-  and any status you omit keeps its built-in siblings. Configured siblings must be valid
-  `Plug.Conn.Status` reason atoms. The built-in table contains only valid statuses, but
-  configured siblings are not validated. Adding an invalid status produces a crashing,
-  uninformative mutant rather than a valid but incorrect status.
+  and any status you omit keeps its built-in siblings. Atom and integer spellings can be
+  configured independently, with siblings of the same form (`ok: [:created]` or
+  `200 => [201]`). Configured siblings must be valid for the target project.
 
   Configuring a family means listing it yourself, so expand `Mutare.Plug.all/0` into its
   members and replace the `Status` entry:
 
-      # .mutare.exs — narrow :ok to one sibling, stop mutating :no_content, add a teapot
+      # .mutare.exs — narrow :ok to one sibling, skip :no_content in this family, add a teapot
       [
         mutators: [
           :builtins,
@@ -46,49 +46,49 @@ defmodule Mutare.Plug.Status do
   alias Mutare.AST
   alias Mutare.Calls
 
-  # A status-swap table: each reason atom mapped to its plausible same-family siblings.
-  @typep swaps :: %{optional(atom()) => [atom()]}
+  @typep swaps :: %{optional(atom()) => [atom()], optional(integer()) => [integer()]}
 
-  # Curated "plausible wrong status in the same family" map. Keys and values are all real
-  # `Plug.Conn.Status` reason atoms, so every swap is a valid-but-wrong response (never a
-  # crash). At most two siblings per status — the literal families' `{n-1, n+1}` analogue.
-  #
-  # The map is deliberately *directional*, not symmetric: a status points only at the
-  # siblings worth confusing it with from its own position, so a swap need not have a mirror
-  # (`created` offers `accepted`; `accepted` offers only `ok`). Keep it that way.
-  @status_swaps %{
+  # Each reason pairs its code with a directional list of plausible alternatives.
+  @statuses %{
     # 2xx — which exact success was promised?
-    ok: [:created, :no_content],
-    created: [:ok, :accepted],
-    accepted: [:ok],
-    no_content: [:ok],
+    ok: {200, [:created, :no_content]},
+    created: {201, [:ok, :accepted]},
+    accepted: {202, [:ok]},
+    no_content: {204, [:ok]},
     # 3xx — redirect kind / permanence
-    moved_permanently: [:found],
-    found: [:moved_permanently, :see_other],
-    see_other: [:found],
-    temporary_redirect: [:permanent_redirect],
-    permanent_redirect: [:temporary_redirect],
-    not_modified: [:ok],
+    moved_permanently: {301, [:found]},
+    found: {302, [:moved_permanently, :see_other]},
+    see_other: {303, [:found]},
+    temporary_redirect: {307, [:permanent_redirect]},
+    permanent_redirect: {308, [:temporary_redirect]},
+    not_modified: {304, [:ok]},
     # 4xx — the authorization and validation distinctions
-    bad_request: [:unprocessable_entity],
-    unauthorized: [:forbidden],
-    forbidden: [:unauthorized, :not_found],
-    not_found: [:gone, :forbidden],
-    gone: [:not_found],
-    method_not_allowed: [:not_found],
-    not_acceptable: [:bad_request],
-    conflict: [:unprocessable_entity],
-    unprocessable_entity: [:bad_request, :conflict],
-    too_many_requests: [:service_unavailable],
+    bad_request: {400, [:unprocessable_entity]},
+    unauthorized: {401, [:forbidden]},
+    forbidden: {403, [:unauthorized, :not_found]},
+    not_found: {404, [:gone, :forbidden]},
+    gone: {410, [:not_found]},
+    method_not_allowed: {405, [:not_found]},
+    not_acceptable: {406, [:bad_request]},
+    conflict: {409, [:unprocessable_entity]},
+    unprocessable_entity: {422, [:bad_request, :conflict]},
+    too_many_requests: {429, [:service_unavailable]},
     # 5xx — server failure kind
-    internal_server_error: [:bad_gateway, :service_unavailable],
-    not_implemented: [:internal_server_error],
-    bad_gateway: [:service_unavailable, :internal_server_error],
-    service_unavailable: [:bad_gateway, :internal_server_error],
-    gateway_timeout: [:service_unavailable]
+    internal_server_error: {500, [:bad_gateway, :service_unavailable]},
+    not_implemented: {501, [:internal_server_error]},
+    bad_gateway: {502, [:service_unavailable, :internal_server_error]},
+    service_unavailable: {503, [:bad_gateway, :internal_server_error]},
+    gateway_timeout: {504, [:service_unavailable]}
   }
 
-  # The `Plug.Conn` calls that carry a swappable atom status. In every supported call, the
+  @status_swaps Map.new(
+                  Enum.flat_map(@statuses, fn {reason, {code, siblings}} ->
+                    codes = Enum.map(siblings, &elem(Map.fetch!(@statuses, &1), 0))
+                    [{reason, siblings}, {code, codes}]
+                  end)
+                )
+
+  # The `Plug.Conn` calls that carry a swappable status. In every supported call, the
   # status sits at argument index 1 — the second positional argument:
   # `put_status(conn, status)`, `send_resp(conn, status, body)`, `send_file(conn, status,
   # path)`, and so on. The arity is call-specific so a wrong-arity call
@@ -125,13 +125,8 @@ defmodule Mutare.Plug.Status do
   # The status is the second positional argument of every matched call — index 1 of
   # `put_status(conn, status)`, `send_resp(conn, status, body)`, `resp(conn, status, body)`;
   # a pipe stage is offered as that direct call, its piped conn at index 0. When the call is
-  # at its expected arity and that argument holds a swappable atom status, emit one rebuilt
-  # call per sibling. Anything else (an integer status, a variable, an unrecognised atom, or
-  # the wrong arity) contributes nothing.
-  #
-  # The swap touches exactly the status atom, so `Mutare.Transform.Overlap` auto-prunes the
-  # redundant crashing leaves at that range (`AtomLiteral` `:mutare`, `ConventionAtom`
-  # `:error`) — no declaration needed.
+  # at its expected arity and that argument holds a covered literal, emit one rebuilt call
+  # per sibling. The single-argument rewrite lets Mutare prune generic literal mutants there.
   @status_index 1
 
   @spec status_mutations(atom(), [Macro.t()], (atom(), [Macro.t()] -> Macro.t()), swaps()) ::
@@ -139,8 +134,8 @@ defmodule Mutare.Plug.Status do
   defp status_mutations(call, args, rebuild, swaps) do
     with true <- MapSet.member?(@status_calls, {call, length(args)}),
          status_node = Enum.at(args, @status_index),
-         atom when not is_nil(atom) <- status_atom(status_node),
-         [_ | _] = siblings <- Map.get(swaps, atom) do
+         {:ok, status} when status not in [true, false, nil] <- AST.literal_value(status_node),
+         [_ | _] = siblings <- Map.get(swaps, status) do
       Enum.map(siblings, fn sibling ->
         rebuild.(call, List.replace_at(args, @status_index, swap_status(status_node, sibling)))
       end)
@@ -149,14 +144,15 @@ defmodule Mutare.Plug.Status do
     end
   end
 
-  # Swap the atom inside the original status node, keeping its Sourceror metadata — the
-  # clean-meta rule: change the value, keep the position. A position-bearing swap re-renders
-  # inline even for a multi-argument call (`send_resp(conn, :gone, "")`), where a fresh
-  # `AST.literal` — carrying no line — would make Sourceror expand the call across lines. A
-  # bare atom (the pure-AST node path, no metadata to keep) falls back to a fresh literal.
-  @spec swap_status(Macro.t(), atom()) :: Macro.t()
-  defp swap_status({:__block__, meta, [_atom]}, sibling), do: {:__block__, meta, [sibling]}
-  defp swap_status(_bare_atom, sibling), do: AST.literal(sibling)
+  # Keep the position so calls still render inline. Build the token from the new value.
+  @spec swap_status(Macro.t(), atom() | integer()) :: Macro.t()
+  defp swap_status({:__block__, meta, [_value]}, sibling) do
+    sibling
+    |> AST.literal()
+    |> Macro.update_meta(&Keyword.merge(&1, Keyword.take(meta, [:line, :column])))
+  end
+
+  defp swap_status(_bare_literal, sibling), do: AST.literal(sibling)
 
   # The effective swap table: the built-in `@status_swaps` with any per-instance `:swaps`
   # overrides merged over it (a listed status replaces its siblings; `[]` disables it). An
@@ -165,7 +161,7 @@ defmodule Mutare.Plug.Status do
   defp swaps_table(context), do: Map.merge(@status_swaps, user_swaps(Map.get(context, :opts)))
 
   # The override map from a `{Status, swaps: %{…}}` configuration, keeping only structurally
-  # well-formed entries (an atom status mapped to a list of atom siblings). A missing,
+  # well-formed entries (a status mapped to a list of siblings of the same form). A missing,
   # non-keyword, or non-map `:swaps` — and any malformed entry within it — contributes
   # nothing. The siblings are *trusted* to be valid statuses, not checked against one: that is
   # the same name-only stance the package takes toward `Plug.Conn`
@@ -176,21 +172,17 @@ defmodule Mutare.Plug.Status do
     overrides = if Keyword.keyword?(opts), do: Keyword.get(opts, :swaps), else: %{}
 
     if is_map(overrides) do
-      for {status, siblings} <- overrides,
-          is_atom(status) and is_list(siblings) and Enum.all?(siblings, &is_atom/1),
-          into: %{},
-          do: {status, siblings}
+      Map.filter(overrides, fn {status, siblings} -> matching_types?(status, siblings) end)
     else
       %{}
     end
   end
 
-  # The atom carried by an argument node, if it is an atom literal (Sourceror's
-  # block-wrapped form or a bare atom). `true`/`false`/`nil` are never statuses.
-  @spec status_atom(Macro.t()) :: atom() | nil
-  defp status_atom({:__block__, _meta, [a]}) when is_atom(a) and a not in [true, false, nil],
-    do: a
+  defp matching_types?(status, siblings) when is_atom(status) and is_list(siblings),
+    do: Enum.all?(siblings, &is_atom/1)
 
-  defp status_atom(a) when is_atom(a) and a not in [true, false, nil], do: a
-  defp status_atom(_node), do: nil
+  defp matching_types?(status, siblings) when status in 100..999 and is_list(siblings),
+    do: Enum.all?(siblings, &(&1 in 100..999))
+
+  defp matching_types?(_status, _siblings), do: false
 end

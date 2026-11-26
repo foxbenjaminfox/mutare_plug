@@ -21,7 +21,7 @@ but not *which* transformation leaves a gap. `mutare_plug` turns each such gap i
 | Family | Name | Mutation | The gap a survivor exposes |
 | --- | --- | --- | --- |
 | `Mutare.Plug.Halt` | `:plug_halt` | removes `Plug.Conn.halt/1` | no test depends on this plug *halting* — the classic authorization-bypass |
-| `Mutare.Plug.Status` | `:http_status` | swaps the atom status of `Plug.Conn.put_status/2`, `send_resp/3`, `resp/3`, `send_chunked/2`, and `send_file/3,4,5` for a same-family sibling (`:ok → :created`, `:unauthorized → :forbidden`) | no test pins the exact status |
+| `Mutare.Plug.Status` | `:http_status` | swaps a literal atom or integer status in `Plug.Conn.put_status/2`, `send_resp/3`, `resp/3`, `send_chunked/2`, and `send_file/3,4,5` for a plausible alternative (`:ok → :created`, `401 → 403`) | the tests accept the changed status |
 | `Mutare.Plug.Session` | `:plug_session` | removes `Plug.Conn.put_session/3`, `delete_session/2`, `clear_session/1`, and `configure_session/2` | no test depends on the session mutation — removing `configure_session(conn, renew: true)` on login is the classic session-fixation bypass |
 | `Mutare.Plug.Header` | `:resp_header` | removes `Plug.Conn.put_resp_header/3`, `delete_resp_header/2`, and `put_resp_content_type/2,3` | no test depends on the response header — or pins the content type |
 | `Mutare.Plug.Cookie` | `:resp_cookie` | removes `Plug.Conn.put_resp_cookie/3,4` and `delete_resp_cookie/2,3`, flips explicit string `same_site:` values, and drops the `max_age:` option (persistent cookie → session cookie) | no test depends on the response cookie, its SameSite policy, or its lifetime |
@@ -29,8 +29,7 @@ but not *which* transformation leaves a gap. `mutare_plug` turns each such gap i
 
 Each family matches its call written directly (`Plug.Conn.halt(conn)`), aliased, or
 bare-imported (`halt(conn)`, the form `use Plug.Builder` / `use Plug.Router` — or Phoenix's
-`use MyAppWeb, :controller` — produces). Integer statuses (`put_status(conn, 200)`) are left
-to Mutare's built-in literal family; `:http_status` only swaps *atom* statuses.
+`use MyAppWeb, :controller` — produces).
 
 ## Usage
 
@@ -86,19 +85,16 @@ yourself, so expand `Mutare.Plug.all/0` into its members and replace that one en
 ]
 ```
 
-Configured siblings must be valid `Plug.Conn.Status` reason atoms. They are not validated:
-a sibling that isn't a real status produces a crashing mutant rather than a valid but
-incorrect status. See `Mutare.Plug.Status` for the full table.
+Atom and integer spellings can be configured independently. Use siblings of the same form
+(`ok: [:created]` or `200 => [201]`) and valid for the target project's Plug.
 
-## Why not the built-in atom mutators?
+## How status swaps interact with the built-ins
 
-In a status position, Mutare's built-in atom swaps (`:ok → :error` / `:mutare`) produce a
-value that **crashes** — an uninformative kill that tells you nothing about test quality.
-`:http_status` swaps to *valid* siblings, so a survivor means a genuine missing assertion
-rather than a crash, and Mutare's overlap pruning drops the redundant crashing leaves at the
-same range. `:resp_body` works the same way for a literal body: its whole-call blank covers
-the string node, so the built-in string family's sentinel leaves there are pruned
-automatically and one clean "is the body read?" mutant remains.
+Mutare's generic literal swaps can produce invalid statuses such as `:error`, `:mutare`, or
+`0`. Where `:http_status` supplies a replacement, Mutare prunes the built-in literal
+mutations at that argument. `:resp_body` works the same way for a literal body. Its
+whole-call blank covers the string node, so the built-in string family's sentinel leaves
+there are pruned automatically and one clean "is the body read?" mutant remains.
 
 ## Example
 
