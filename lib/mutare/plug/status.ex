@@ -15,11 +15,16 @@ defmodule Mutare.Plug.Status do
 
   ## Configurable
 
-  The swap table is configurable per instance. Use `{module, opts}` with a `:swaps`
-  map: a status you list **replaces** its built-in siblings, an empty list **disables** it,
-  and any status you omit keeps its built-in siblings. Atom and integer spellings can be
-  configured independently, with siblings of the same form (`ok: [:created]` or
-  `200 => [201]`). Configured siblings must be valid for the target project.
+  Configure a mutator instance with `{module, swaps: %{...}}`. An entry replaces this
+  family's default alternatives for that literal, and `[]` disables this family's swaps
+  for it. The enabled built-in literal families can still mutate an argument when this
+  family emits no swap.
+
+  Configure atom and integer spellings independently, with siblings of the same form
+  (`ok: [:created]` or `200 => [201]`). Malformed options raise an argument error when
+  Mutare resolves the instance, as does a sibling equal to its own status (that mutant
+  would change nothing) or a sibling listed twice. Use integer codes in `100..999` and
+  reason atoms recognized by the target project's Plug.
 
   Configuring a family means listing it yourself, so expand `Mutare.Plug.all/0` into its
   members and replace the `Status` entry:
@@ -108,14 +113,36 @@ defmodule Mutare.Plug.Status do
   @spec name() :: :http_status
   def name, do: :http_status
 
-  # No `mutate/1`: the swap table is read from the per-instance `:swaps` option, so this
-  # family produces only through the context-aware `mutate/2`.
+  @impl Mutare.Mutator
+  @spec init(term()) :: swaps()
+  def init([]), do: @status_swaps
+
+  def init(swaps: %{} = overrides) when not is_struct(overrides) do
+    for {status, siblings} = entry <- overrides, reduce: @status_swaps do
+      swaps ->
+        if valid_swap_entry?(status, siblings) do
+          Map.put(swaps, status, siblings)
+        else
+          raise ArgumentError,
+                "invalid Mutare.Plug.Status :swaps entry #{inspect(entry)}. " <>
+                  "Expected a reason atom with reason atom siblings, " <>
+                  "or a status code in 100..999 with integer siblings in the same range, " <>
+                  "each sibling distinct from its status and from the other siblings."
+        end
+    end
+  end
+
+  def init(opts) do
+    raise ArgumentError,
+          "invalid Mutare.Plug.Status options #{inspect(opts)}. Expected [] or [swaps: %{...}]."
+  end
+
   @impl Mutare.Mutator
   @spec mutate(Macro.t(), Mutare.Mutator.context()) :: :skip | [Macro.t()]
-  def mutate(node, context) do
+  def mutate(node, %{config: swaps}) do
     case Calls.resolved_call(node) do
       {[:Plug, :Conn], call, args, rebuild} ->
-        status_mutations(call, args, rebuild, swaps_table(context))
+        status_mutations(call, args, rebuild, swaps)
 
       _other ->
         :skip
@@ -134,7 +161,7 @@ defmodule Mutare.Plug.Status do
   defp status_mutations(call, args, rebuild, swaps) do
     with true <- MapSet.member?(@status_calls, {call, length(args)}),
          status_node = Enum.at(args, @status_index),
-         {:ok, status} when status not in [true, false, nil] <- AST.literal_value(status_node),
+         {:ok, status} <- AST.literal_value(status_node),
          [_ | _] = siblings <- Map.get(swaps, status) do
       Enum.map(siblings, fn sibling ->
         rebuild.(call, List.replace_at(args, @status_index, swap_status(status_node, sibling)))
@@ -154,35 +181,18 @@ defmodule Mutare.Plug.Status do
 
   defp swap_status(_bare_literal, sibling), do: AST.literal(sibling)
 
-  # The effective swap table: the built-in `@status_swaps` with any per-instance `:swaps`
-  # overrides merged over it (a listed status replaces its siblings; `[]` disables it). An
-  # unconfigured instance carries `opts: []`, so the built-in table passes through untouched.
-  @spec swaps_table(Mutare.Mutator.context()) :: swaps()
-  defp swaps_table(context), do: Map.merge(@status_swaps, user_swaps(Map.get(context, :opts)))
+  defguardp is_reason_atom(status) when is_atom(status) and status not in [true, false, nil]
 
-  # The override map from a `{Status, swaps: %{…}}` configuration, keeping only structurally
-  # well-formed entries (a status mapped to a list of siblings of the same form). A missing,
-  # non-keyword, or non-map `:swaps` — and any malformed entry within it — contributes
-  # nothing. The siblings are *trusted* to be valid statuses, not checked against one: that is
-  # the same name-only stance the package takes toward `Plug.Conn`
-  # everywhere else, and judging an atom's validity would mean reaching into the target
-  # project's `Plug.Conn.Status` — a runtime coupling to plug no other call here has.
-  @spec user_swaps(term()) :: swaps()
-  defp user_swaps(opts) do
-    overrides = if Keyword.keyword?(opts), do: Keyword.get(opts, :swaps), else: %{}
+  defp valid_swap_entry?(status, siblings)
+       when is_reason_atom(status) and is_integer(length(siblings)),
+       do: Enum.all?(siblings, &is_reason_atom(&1)) and distinct?([status | siblings])
 
-    if is_map(overrides) do
-      Map.filter(overrides, fn {status, siblings} -> matching_types?(status, siblings) end)
-    else
-      %{}
-    end
-  end
+  defp valid_swap_entry?(status, siblings)
+       when status in 100..999 and is_integer(length(siblings)),
+       do: Enum.all?(siblings, &(&1 in 100..999)) and distinct?([status | siblings])
 
-  defp matching_types?(status, siblings) when is_atom(status) and is_list(siblings),
-    do: Enum.all?(siblings, &is_atom/1)
+  defp valid_swap_entry?(_status, _siblings), do: false
 
-  defp matching_types?(status, siblings) when status in 100..999 and is_list(siblings),
-    do: Enum.all?(siblings, &(&1 in 100..999))
-
-  defp matching_types?(_status, _siblings), do: false
+  # A sibling equal to its status, or to another sibling, would add a redundant mutant.
+  defp distinct?(statuses), do: Enum.uniq(statuses) == statuses
 end

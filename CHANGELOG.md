@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `:http_status` now swaps integer status literals using the same curated alternatives as
   atom literals. Status swaps supersede built-in integer mutations at covered arguments.
 
+### Changed
+
+- **Breaking: malformed `:http_status` options raise at startup.** Each instance's
+  options are parsed once, when Mutare resolves the instance. A malformed `:swaps` option
+  or entry — including a sibling equal to its own status, whose mutant would change
+  nothing, or a sibling listed twice — raises an `ArgumentError`. 0.2.x silently dropped malformed entries and
+  applied the rest.
+
 ## [0.2.1] - 2026-10-03
 
 ### Changed

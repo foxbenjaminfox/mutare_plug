@@ -39,7 +39,7 @@ mix mutare examples/demo           # appends the compiled package's ebin to its 
 
 ### Name-based matching, zero Plug dependency
 
-The package does **not** depend on `plug`. Mutators pattern-match the module *name* as an AST atom (`[:Plug, :Conn]`) — alias/import resolution happens in the *target* project where Plug is present. This is the single most important constraint: never add a runtime call into `Plug.Conn` or `Plug.Conn.Status`. For example, configured `:http_status` siblings are *trusted* to be valid statuses rather than validated, precisely to avoid reaching into the target project's `Plug.Conn.Status`.
+The package does **not** depend on `plug`. Mutators pattern-match the module *name* as an AST atom (`[:Plug, :Conn]`) — alias/import resolution happens in the *target* project where Plug is present. Keep production mutators independent of `Plug.Conn` and `Plug.Conn.Status`. `:http_status` parses `:swaps` at instance resolution. The user supplies reason atoms that their target's Plug recognizes.
 
 ### The families (each a `Mutare.Mutator`)
 

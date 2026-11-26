@@ -65,13 +65,13 @@ on top for the `Phoenix.Controller` surface (see "Scope").
 
 ## Configuring a family
 
-`:http_status`'s swap table is configurable. Use `{module, opts}` with a `:swaps`
-map — a status you list **replaces** its built-in siblings, an empty list **disables** it,
-and any status you omit keeps its built-in siblings. Configuring a family means listing it
-yourself, so expand `Mutare.Plug.all/0` into its members and replace that one entry:
+Configure `:http_status` with `{module, swaps: %{...}}`. An entry replaces this family's
+default alternatives for that literal. An empty list disables this family's swaps for it.
+Enabled built-in literal families can still mutate an argument when this family emits no
+swap. To configure the family, expand `Mutare.Plug.all/0` and replace the status entry.
 
 ```elixir
-# .mutare.exs — narrow :ok to one sibling, stop mutating :no_content, add a teapot
+# .mutare.exs — narrow :ok to one sibling, skip :no_content in this family, add a teapot
 [
   mutators: [
     :builtins,
@@ -85,8 +85,10 @@ yourself, so expand `Mutare.Plug.all/0` into its members and replace that one en
 ]
 ```
 
-Atom and integer spellings can be configured independently. Use siblings of the same form
-(`ok: [:created]` or `200 => [201]`) and valid for the target project's Plug.
+Mutare rejects malformed options at startup, including a sibling equal to its own status
+(that mutant would change nothing) or a sibling listed twice. Configure atom and integer
+spellings independently (`ok: [:created]` or `200 => [201]`). Use integer codes in
+`100..999` and reason atoms recognized by the target project's Plug.
 
 ## How status swaps interact with the built-ins
 

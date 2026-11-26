@@ -194,8 +194,11 @@ defmodule Mutare.Plug.StatusTest do
                [{"Plug.Conn.put_status(c, :ok)", "Plug.Conn.put_status(c, :accepted)"}]
     end
 
-    test "an empty sibling list disables a status" do
+    test "an empty sibling list disables this family's swaps for a status" do
       assert configured_diffs(@ok, swaps: %{ok: []}) == []
+
+      assert diffs_for(@ok, [{Status, swaps: %{ok: []}}, :convention], :convention) ==
+               [{":ok", ":error"}]
     end
 
     test "a status absent from the built-in table can be added" do
@@ -225,18 +228,31 @@ defmodule Mutare.Plug.StatusTest do
       assert configured_diffs(@ok, opts) == status_diffs(@ok)
     end
 
-    test "a malformed entry is dropped while well-formed entries still apply" do
-      # Per-entry filtering, not all-or-nothing: `bad: :nope` (siblings not a list) is
-      # ignored, while `ok: [:accepted]` still replaces the built-in siblings.
-      assert configured_diffs(@ok, swaps: %{ok: [:accepted], bad: :nope}) ==
-               [{"Plug.Conn.put_status(c, :ok)", "Plug.Conn.put_status(c, :accepted)"}]
+    test "malformed options raise when Mutare resolves the instance" do
+      for opts <- [[swpas: %{}], [swaps: "nonsense"], %{not: :keyword}] do
+        assert_raise ArgumentError, ~r/invalid Mutare.Plug.Status options/, fn ->
+          Mutare.Mutators.resolve([{Status, opts}])
+        end
+      end
     end
 
-    test "a malformed :swaps option falls back to the built-in table" do
-      # value not a list, a non-map :swaps, and a non-keyword opts — each ignored.
-      assert configured_diffs(@ok, swaps: %{ok: :not_a_list}) == status_diffs(@ok)
-      assert configured_diffs(@ok, swaps: "nonsense") == status_diffs(@ok)
-      assert configured_diffs(@ok, %{not: :keyword}) == status_diffs(@ok)
+    test "malformed entries raise when Mutare resolves the instance" do
+      for overrides <- [
+            %{ok: [:accepted], bad: :not_a_list},
+            %{ok: [201]},
+            %{200 => [:created]},
+            %{200 => [0]},
+            %{0 => [200]},
+            %{ok: [:created | :bad]},
+            %{ok: [:created, :ok]},
+            %{200 => [200]},
+            %{ok: [:created, :created]},
+            %{200 => [201, 201]}
+          ] do
+        assert_raise ArgumentError, ~r/invalid Mutare.Plug.Status :swaps entry/, fn ->
+          Mutare.Mutators.resolve([{Status, swaps: overrides}])
+        end
+      end
     end
 
     test "configured siblings are trusted as-is, not checked against real statuses" do
@@ -247,15 +263,16 @@ defmodule Mutare.Plug.StatusTest do
                [{"Plug.Conn.put_status(c, :ok)", "Plug.Conn.put_status(c, :totally_made_up)"}]
     end
 
-    test "true/false/nil are never treated as statuses, even when configured as swap keys" do
-      # `status_atom/1`'s `a not in [true, false, nil]` guard refuses boolean/nil literals, so
-      # `put_status(c, true)` / `put_status(c, false)` stay untouched even when the swap table
-      # maps those atoms — guarding against treating a `put_status(conn, true)` typo as a status.
-      true_src = "defmodule C do\n  def show(c), do: Plug.Conn.put_status(c, true)\nend\n"
-      false_src = "defmodule C do\n  def show(c), do: Plug.Conn.put_status(c, false)\nend\n"
+    test "boolean and nil literals are skipped in source and rejected in configuration" do
+      for value <- [true, false, nil] do
+        assert node_mutations("Plug.Conn.put_status(conn, #{inspect(value)})", Status) == []
 
-      assert configured_diffs(true_src, swaps: %{true: [:ok]}) == []
-      assert configured_diffs(false_src, swaps: %{false: [:ok]}) == []
+        for overrides <- [%{value => [:ok]}, %{ok: [value]}] do
+          assert_raise ArgumentError, ~r/invalid Mutare.Plug.Status :swaps entry/, fn ->
+            Mutare.Mutators.resolve([{Status, swaps: overrides}])
+          end
+        end
+      end
     end
   end
 
