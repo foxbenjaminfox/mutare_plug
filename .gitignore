@@ -30,4 +30,7 @@ mutare_plug-*.tar
 /examples/*/deps/
 /examples/*/cover/
 
+/integration/plug/_build/
+/integration/plug/deps/
+
 .claude/settings.local.json

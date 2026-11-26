@@ -87,6 +87,10 @@ Test files mirror `lib/` under `test/mutare/plug/`. They use the `Mutare.Test` h
 
 `test/support/plug_stubs.ex` defines a minimal `Plug.Conn` stand-in, loaded **only in `:test`** (via `elixirc_paths(:test)` in `mix.exs`). It exists so bare-imported calls resolve (import resolution reflects on exported arities, so the module must be loadable) and so generated metamutants compile without "undefined function" warnings — it carries no behaviour worth testing.
 
+The separate `integration/plug` Mix project executes selected mutants through a real
+`Plug.Router` and checks the HTTP status, response body, and `Set-Cookie` header. Run
+`mix deps.get --check-locked` and `mix test` from that directory.
+
 ## Scope — what lives elsewhere
 
 This package owns only the **`Plug.Conn`** surface. Adjacent concerns are deliberately handled by other packages, and keeping the split clean matters (overlapping mutators double-fire on the same range):
