@@ -7,10 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Added
-
-- `:http_status` now swaps integer status literals using the same curated alternatives as
-  atom literals. Status swaps supersede built-in integer mutations at covered arguments.
+## [0.3.0] - 2026-12-21
 
 ### Changed
 
@@ -19,6 +16,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   or entry — including a sibling equal to its own status, whose mutant would change
   nothing, or a sibling listed twice — raises an `ArgumentError`. 0.2.x silently dropped malformed entries and
   applied the rest.
+- Requires Mutare 0.6 (`{:mutare, "~> 0.6.0"}`).
+
+### Added
+
+- `:http_status` now swaps integer status literals using the same curated alternatives as
+  atom literals. Status swaps supersede built-in integer mutations at covered arguments.
 
 ## [0.2.1] - 2026-10-03
 
@@ -70,7 +73,8 @@ Initial release.
   built-in string family's sentinel leaves via Mutare's overlap pruning.
 - `Mutare.Plug.all/0` for splicing all six families into a `:mutators` list.
 
-[Unreleased]: https://github.com/foxbenjaminfox/mutare_plug/compare/v0.2.1...HEAD
+[Unreleased]: https://github.com/foxbenjaminfox/mutare_plug/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/foxbenjaminfox/mutare_plug/compare/v0.2.1...v0.3.0
 [0.2.1]: https://github.com/foxbenjaminfox/mutare_plug/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/foxbenjaminfox/mutare_plug/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/foxbenjaminfox/mutare_plug/releases/tag/v0.1.0
